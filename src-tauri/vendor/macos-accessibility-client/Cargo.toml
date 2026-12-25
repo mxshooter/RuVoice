@@ -1,0 +1,10 @@
+[package]
+name = "macos-accessibility-client"
+version = "0.0.1"
+edition = "2021"
+description = "Patched wrapper around macOS accessibility client APIs for RuVoice (macOS 27.3+ accessibility designation request)"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+core-foundation = "0.9"
+core-foundation-sys = "0.8"

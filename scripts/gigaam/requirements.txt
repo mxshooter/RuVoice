@@ -1,0 +1,8 @@
+# Python 3.11 recommended (gigaam requires >= 3.10, torch wheels exist for 3.11).
+# PyPI has an old gigaam 0.1.0, so install the current package from GitHub.
+# Pinned to the commit used for the Phase 1 export (2026-12-24).
+gigaam[torch] @ git+https://github.com/salute-developers/GigaAM.git@323ca6982c2238f9a7dd728e769dce09e1bcb908
+# torch 2.16 removed top-level torch.jit.trace/script, which GigaAM 1.0.0 uses
+# during ONNX export (_export_advance). 2.9.1 is the tested compatible line.
+torch==2.9.1
+torchaudio==2.9.1

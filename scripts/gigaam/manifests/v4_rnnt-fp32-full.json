@@ -1,0 +1,39 @@
+{
+  "model": "v4_rnnt",
+  "mode": "full",
+  "dtype": "float32",
+  "future_context_ms": null,
+  "prefix": "v4_rnnt",
+  "gigaam_version": "1.0.0",
+  "source": "https://github.com/salute-developers/GigaAM",
+  "created_at": "2026-12-24T17:38:51Z",
+  "export_seconds": 7.4,
+  "total_bytes": 966036820,
+  "files": [
+    {
+      "name": "v4_rnnt.yaml",
+      "size": 1786,
+      "sha256": "2358c44445f99054119b26f7e5360a136fa71c5e012597b950fd507525e1d02e"
+    },
+    {
+      "name": "v4_rnnt_advance.onnx",
+      "size": 12753375,
+      "sha256": "82d73ee0ebc40c5fd44464a295beec2452f5eb36058a3ab2f81f668ccdbcf3cb"
+    },
+    {
+      "name": "v4_rnnt_e2e_tokenizer.model",
+      "size": 14686,
+      "sha256": "f547bcb38e071694ef1ddb25d9d40c86b4ab88cd0b16ab9fd52f27dd52c48e39"
+    },
+    {
+      "name": "v4_rnnt_encoder.onnx",
+      "size": 953251599,
+      "sha256": "5295920fe1a443de0e19dfeaa82c9efd270d54f530931441d213be642a0e7d25"
+    },
+    {
+      "name": "v4_rnnt_raw_tokenizer.model",
+      "size": 15374,
+      "sha256": "dcbe2598d1b374065091832970593a06065d498a43fbb1787de73e180d0556bc"
+    }
+  ]
+}

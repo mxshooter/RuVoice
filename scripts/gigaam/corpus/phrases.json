@@ -1,0 +1,173 @@
+{
+  "version": 1,
+  "description": "Phase 4 evaluation corpus for RuVoice (GigaAM-v4 vs Whisper small). Audio is synthesized on macOS by scripts/gigaam/make_corpus.py (say + afconvert), so only the reference phrases live in git.",
+  "voices": {
+    "ru": "Milena",
+    "en": "Samantha",
+    "mixed": "Milena"
+  },
+  "phrases": [
+    {
+      "id": "ru-01",
+      "category": "ru",
+      "voice": "Milena",
+      "text": "Доброе утро! Напомни, пожалуйста, что сегодня в расписании."
+    },
+    {
+      "id": "ru-02",
+      "category": "ru",
+      "voice": "Milena",
+      "text": "Сегодня в пять часов встреча с командой разработки."
+    },
+    {
+      "id": "ru-03",
+      "category": "ru",
+      "voice": "Milena",
+      "text": "Купи, пожалуйста, хлеб, молоко и немного сыра по дороге домой."
+    },
+    {
+      "id": "ru-04",
+      "category": "ru",
+      "voice": "Milena",
+      "text": "Запиши: завтра в десять утра нужно позвонить в банк."
+    },
+    {
+      "id": "ru-05",
+      "category": "ru",
+      "voice": "Milena",
+      "text": "Почему не работает интернет? Проверь, пожалуйста, роутер."
+    },
+    {
+      "id": "ru-06",
+      "category": "ru",
+      "voice": "Milena",
+      "text": "Отправь это письмо всем участникам проекта до конца дня."
+    },
+    {
+      "id": "ru-07",
+      "category": "ru",
+      "voice": "Milena",
+      "text": "Мне нужно забронировать билеты на поезд до Санкт-Петербурга."
+    },
+    {
+      "id": "ru-08",
+      "category": "ru",
+      "voice": "Milena",
+      "text": "Расскажи коротко, о чём был вчерашний вебинар."
+    },
+    {
+      "id": "ru-09",
+      "category": "ru",
+      "voice": "Milena",
+      "text": "Найди, пожалуйста, рецепт борща без мяса."
+    },
+    {
+      "id": "en-01",
+      "category": "en",
+      "voice": "Samantha",
+      "text": "Good morning, please remind me what is on my schedule today."
+    },
+    {
+      "id": "en-02",
+      "category": "en",
+      "voice": "Samantha",
+      "text": "Schedule a meeting with the design team for five o'clock."
+    },
+    {
+      "id": "en-03",
+      "category": "en",
+      "voice": "Samantha",
+      "text": "Can you send the invoice to the client before Friday?"
+    },
+    {
+      "id": "en-04",
+      "category": "en",
+      "voice": "Samantha",
+      "text": "Let's review the pull request and merge it into the main branch."
+    },
+    {
+      "id": "en-05",
+      "category": "en",
+      "voice": "Samantha",
+      "text": "I need to book a train ticket to London for next week."
+    },
+    {
+      "id": "en-06",
+      "category": "en",
+      "voice": "Samantha",
+      "text": "Why is the internet not working? Please check the router."
+    },
+    {
+      "id": "en-07",
+      "category": "en",
+      "voice": "Samantha",
+      "text": "Write a short summary of yesterday's meeting."
+    },
+    {
+      "id": "en-08",
+      "category": "en",
+      "voice": "Samantha",
+      "text": "Turn off the notifications until the end of the day."
+    },
+    {
+      "id": "en-09",
+      "category": "en",
+      "voice": "Samantha",
+      "text": "Find the cheapest option and compare the prices."
+    },
+    {
+      "id": "mix-01",
+      "category": "mixed",
+      "voice": "Milena",
+      "text": "Открой GitHub Actions и посмотри последний deployment."
+    },
+    {
+      "id": "mix-02",
+      "category": "mixed",
+      "voice": "Milena",
+      "text": "Запуши изменения в main и создай pull request."
+    },
+    {
+      "id": "mix-03",
+      "category": "mixed",
+      "voice": "Milena",
+      "text": "Проверь, пожалуйста, Docker контейнер и логи в Kubernetes."
+    },
+    {
+      "id": "mix-04",
+      "category": "mixed",
+      "voice": "Milena",
+      "text": "Сделай backup базы данных перед обновлением сайта."
+    },
+    {
+      "id": "mix-05",
+      "category": "mixed",
+      "voice": "Milena",
+      "text": "В понедельник будет code review и sprint planning."
+    },
+    {
+      "id": "mix-06",
+      "category": "mixed",
+      "voice": "Milena",
+      "text": "Отправь ссылку на Figma макет в Telegram."
+    },
+    {
+      "id": "mix-07",
+      "category": "mixed",
+      "voice": "Milena",
+      "text": "Обнови API ключ и перезапусти сервер."
+    },
+    {
+      "id": "mix-08",
+      "category": "mixed",
+      "voice": "Milena",
+      "text": "Напиши unit тесты для нового модуля авторизации."
+    },
+    {
+      "id": "mix-09",
+      "category": "mixed",
+      "voice": "Milena",
+      "text": "Сравни производительность до и после hotfix."
+    }
+  ]
+}
