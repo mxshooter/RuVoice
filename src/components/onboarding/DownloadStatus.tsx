@@ -5,6 +5,7 @@ import { ProgressRing } from "@/components/shared/ProgressRing";
 import { BYTES_PER_MB, formatModelSize } from "@/lib/utils/format";
 import { useOnboardingStore } from "./onboardingStore";
 import type { DownloadState, useOnboardingModels } from "./useOnboardingModels";
+import type { ModelInfo } from "@/bindings";
 import type { CatalogModel } from "@/lib/models/catalog";
 
 type Downloading = Extract<DownloadState, { state: "downloading" }>;
@@ -46,14 +47,18 @@ export const useDownloadWords = () => {
  */
 export const DownloadStatus: React.FC<{
   models: ReturnType<typeof useOnboardingModels>;
-  model: CatalogModel | undefined;
+  model: CatalogModel | ModelInfo | undefined;
 }> = ({ models, model }) => {
   const { t } = useTranslation();
   const words = useDownloadWords();
   const preview = useOnboardingStore((s) => s.preview);
-  const d = preview
-    ? ({ state: "none" } as const)
-    : models.downloadState(model);
+  const d = preview ? ({ state: "none" } as const) : models.stateFor(model);
+  const sizeMb =
+    model && "source" in model
+      ? model.size_mb
+      : model
+        ? models.infoFor(model)?.size_mb
+        : undefined;
 
   // Set during render so "ready" appears in the same render the download ends.
   const loaded = useRef(false);
@@ -70,7 +75,7 @@ export const DownloadStatus: React.FC<{
   let tone = "text-text";
   switch (d.state) {
     case "downloading": {
-      const { done, total } = words.sizes(d, models.infoFor(model)?.size_mb);
+      const { done, total } = words.sizes(d, sizeMb);
       const time = words.time(d.etaSeconds);
       icon = <ProgressRing value={d.progress} size={20} />;
       one = t("onboarding.download.downloading", { name });

@@ -10,6 +10,7 @@ import {
 import { makeGrading } from "@/lib/models/grading";
 import { repoIdOf } from "@/lib/models/retired";
 import { isInstalledLocalModel } from "@/lib/models/localModels";
+import { gigaamOrder, isGigaamModel } from "@/lib/models/gigaam";
 import { useMachineTier } from "./useMachineTier";
 
 /**
@@ -37,7 +38,16 @@ export const useModelCatalog = (languages: string[]) => {
     [infoByRepo],
   );
 
-  /** Models on disk outside the catalog (GigaAM ONNX bundles, custom files). */
+  /** GigaAM ONNX models, whether installed or not (downloadable in the UI). */
+  const gigaamModels = useMemo(
+    () =>
+      infos
+        .filter(isGigaamModel)
+        .sort((a, b) => gigaamOrder(a.id) - gigaamOrder(b.id)),
+    [infos],
+  );
+
+  /** Custom models on disk outside the catalog and GigaAM. */
   const localModels = useMemo(
     () => infos.filter(isInstalledLocalModel),
     [infos],
@@ -72,6 +82,7 @@ export const useModelCatalog = (languages: string[]) => {
   return {
     tier,
     offered,
+    gigaamModels,
     localModels,
     picks,
     groups,

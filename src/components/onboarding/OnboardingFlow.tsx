@@ -55,13 +55,26 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   const currentModel = useModelStore((s) => s.currentModel);
   const selectModel = useModelStore((s) => s.selectModel);
 
+  const gigaamOnDisk = models.gigaamModels.filter((m) => m.is_downloaded);
+
   // Once models load: start from an on-disk model if there is one, or flag a
   // download interrupted by a quit. Reads the store since reset() runs first.
   useEffect(() => {
-    if (preview || (!models.offered.length && !models.localModels.length))
+    if (
+      preview ||
+      (!models.offered.length &&
+        !models.localModels.length &&
+        !models.gigaamModels.length)
+    )
       return;
     const { downloadId } = useOnboardingStore.getState();
     if (downloadId) {
+      const gigaam = models.gigaamModels.find((m) => m.id === downloadId);
+      if (gigaam) {
+        if (models.stateFor(gigaam).state === "none")
+          store.set({ downloadFailed: true });
+        return;
+      }
       const model = models.offered.find((m) => m.id === downloadId);
       if (model && models.downloadState(model).state === "none")
         store.set({ downloadFailed: true });
@@ -71,24 +84,37 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       (m) => models.infoFor(m)?.is_downloaded,
     );
     const local = models.localModels;
-    if (!onDisk.length && !local.length) return;
-    const selectedLocal = local.find((m) => m.id === settings?.selected_model);
-    const selected = models.catalogFor(settings?.selected_model ?? "");
+    if (!onDisk.length && !local.length && !gigaamOnDisk.length) return;
+    const selectedSettings = settings?.selected_model ?? "";
+    const selectedLocal = local.find((m) => m.id === selectedSettings);
+    const selectedGigaam = gigaamOnDisk.find((m) => m.id === selectedSettings);
+    const selected = models.catalogFor(selectedSettings);
     const chosen =
+      selectedGigaam ??
       selectedLocal ??
       onDisk.find((m) => m.id === selected?.id) ??
       onDisk.find((m) => models.picks.some((p) => p.model.id === m.id)) ??
-      onDisk[0];
-    const chosenId = chosen?.id ?? local[0]?.id;
+      onDisk[0] ??
+      gigaamOnDisk[0] ??
+      local[0];
+    const chosenId = chosen?.id;
     if (chosenId) store.set({ downloadId: chosenId });
     // Decided once the model list is in.
-  }, [models.offered.length, models.localModels.length]);
+  }, [
+    models.offered.length,
+    models.localModels.length,
+    models.gigaamModels.length,
+    gigaamOnDisk.length,
+  ]);
 
   // Select the picked model as soon as it's on disk, so Try it can use it.
   const downloaded = models.offered.find((m) => m.id === store.downloadId);
   const localModel = models.localModels.find((m) => m.id === store.downloadId);
+  const gigaamModel = models.gigaamModels.find(
+    (m) => m.id === store.downloadId,
+  );
   const downloadedInfo =
-    localModel ?? (downloaded && models.infoFor(downloaded));
+    localModel ?? gigaamModel ?? (downloaded && models.infoFor(downloaded));
   useEffect(() => {
     if (preview || !downloadedInfo?.is_downloaded) return;
     if (currentModel !== downloadedInfo.id) selectModel(downloadedInfo.id);
@@ -181,7 +207,9 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   const downloadNow =
     preview || localModel
       ? ({ state: "ready" } as const)
-      : models.downloadState(downloaded);
+      : gigaamModel
+        ? models.stateFor(gigaamModel)
+        : models.downloadState(downloaded);
   const modelReady = downloadNow.state === "ready";
 
   const saveLanguages = () => {
@@ -229,8 +257,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           os={osType}
           ready={modelReady}
           downloadFailed={downloadNow.state === "failed"}
-          download={<DownloadStatus models={models} model={downloaded} />}
-          onRetry={() => downloaded && startModel(downloaded.id)}
+          download={
+            <DownloadStatus models={models} model={gigaamModel ?? downloaded} />
+          }
+          onRetry={() => {
+            const id = gigaamModel?.id ?? downloaded?.id;
+            if (id) startModel(id);
+          }}
           onBack={back}
           onContinue={() => moveScreens("in", next)}
         />
@@ -248,10 +281,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
           model={
             downloaded ??
             localModel ??
+            gigaamModel ??
             models.catalogFor(settings?.selected_model ?? "")
           }
           ready={modelReady}
-          download={<DownloadStatus models={models} model={downloaded} />}
+          download={
+            <DownloadStatus models={models} model={gigaamModel ?? downloaded} />
+          }
           onChangeModel={() => go("model")}
           onEdit={(to) => store.set({ step: to, returnTo: "done" })}
           onBack={() => moveScreens("out", back)}

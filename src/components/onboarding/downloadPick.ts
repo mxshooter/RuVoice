@@ -13,9 +13,10 @@ export const downloadPick = (
   downloadId: string | null,
 ): boolean => {
   const local = models.localModels.some((m) => m.id === id);
+  const gigaam = models.gigaamModels.find((m) => m.id === id);
   const model = models.offered.find((m) => m.id === id);
   const info = model && models.infoFor(model);
-  if (!local && (!model || !info)) return false;
+  if (!local && !gigaam && (!model || !info)) return false;
   const previous = models.offered.find((m) => m.id === downloadId);
   const previousInfo = previous && models.infoFor(previous);
   if (
@@ -24,6 +25,22 @@ export const downloadPick = (
     models.downloadState(previous).state === "downloading"
   )
     useModelStore.getState().cancelDownload(previousInfo.id);
+  const previousGigaam = models.gigaamModels.find((m) => m.id === downloadId);
+  if (
+    previousGigaam &&
+    previousGigaam.id !== id &&
+    models.stateFor(previousGigaam).state === "downloading"
+  )
+    useModelStore.getState().cancelDownload(previousGigaam.id);
+  if (gigaam) {
+    // A new pick, or a retry after a failed download.
+    if (
+      !gigaam.is_downloaded &&
+      (downloadId !== id || models.stateFor(gigaam).state === "failed")
+    )
+      models.startFor(gigaam);
+    return true;
+  }
   // A model already on disk (local/custom) needs no download.
   if (local || !model || !info) return true;
   // A new pick, or a retry after a failed download.

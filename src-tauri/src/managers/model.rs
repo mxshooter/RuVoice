@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, Manager};
 
 mod download;
+mod gigaam;
 
 use download::{
     HttpDownloadOutcome, RateMeter, DOWNLOAD_STALL_TIMEOUT, PROGRESS_THROTTLE, PROGRESS_TICK,
@@ -39,6 +40,9 @@ pub enum ModelSource {
     /// Already present on disk — a user-provided custom model, or one discovered
     /// in a shared cache. Nothing to download.
     Local,
+    /// A multi-file bundle downloaded as pinned release archives and extracted
+    /// into `models_dir/<filename>` (GigaAM ONNX bundles).
+    Bundle,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -1100,11 +1104,9 @@ impl ModelManager {
         // only insert ids not already present) instead of showing as a bare cache
         // find. Additive — see `seed_catalog_models`.
         Self::seed_catalog_models(&mut available_models);
-
-        // Register the local GigaAM-v4 ONNX bundle (a directory in models_dir)
-        // when present; it runs on its own ONNX Runtime backend.
-        Self::discover_gigaam_model(&models_dir, &mut available_models);
-        Self::discover_gigaam_multilingual_model(&models_dir, &mut available_models);
+        // GigaAM ONNX bundles are always listed: downloadable from the UI and
+        // marked downloaded by update_download_status once on disk.
+        Self::seed_gigaam_models(&mut available_models);
 
         // Auto-discover custom transcribe-cpp models (.bin / .gguf) in the models directory
         if let Err(e) = Self::discover_custom_transcribe_models(&models_dir, &mut available_models)
@@ -1216,8 +1218,6 @@ impl ModelManager {
         if let Err(e) = Self::discover_custom_transcribe_models(&self.models_dir, &mut snapshot) {
             warn!("Rescan: failed to discover custom models: {}", e);
         }
-        Self::discover_gigaam_model(&self.models_dir, &mut snapshot);
-        Self::discover_gigaam_multilingual_model(&self.models_dir, &mut snapshot);
         Self::discover_hf_cache_models(&mut snapshot);
 
         // Merge only the genuinely-new ids back into the live registry. `or_insert`
@@ -1391,10 +1391,17 @@ impl ModelManager {
 
             model.is_downloaded = model_path.exists();
             model.is_downloading = false;
+            if model.id == GIGAAM_MODEL_ID {
+                let stream_dir = model_path.join(GIGAAM_STREAMING_DIR_NAME);
+                model.supports_streaming = model.is_downloaded
+                    && GIGAAM_STREAMING_FILES
+                        .iter()
+                        .all(|name| stream_dir.join(name).is_file());
+            }
 
-            // Get partial file size if it exists
+            // Get partial file/directory size if it exists
             if partial_path.exists() {
-                model.partial_size = partial_path.metadata().map(|m| m.len()).unwrap_or(0);
+                model.partial_size = gigaam::path_size(&partial_path);
             } else {
                 model.partial_size = 0;
             }
@@ -1551,110 +1558,59 @@ impl ModelManager {
         Ok(())
     }
 
-    /// Discover custom Whisper-family models in the models directory: legacy
-    /// Register GigaAM-v4 when its ONNX bundle directory (with every required
-    /// file) exists in `models_dir`. Local-only for now: the user installs the
-    /// exported bundle (see `scripts/gigaam/README.md`); it appears in the model
-    /// list like a custom model and disappears with its directory.
-    fn discover_gigaam_model(models_dir: &Path, available_models: &mut HashMap<String, ModelInfo>) {
-        let dir = models_dir.join(GIGAAM_DIR_NAME);
-        if !GIGAAM_REQUIRED_FILES
-            .iter()
-            .all(|name| dir.join(name).is_file())
-        {
-            return;
-        }
-        let size_bytes: u64 = GIGAAM_REQUIRED_FILES
-            .iter()
-            .filter_map(|name| fs::metadata(dir.join(name)).ok())
-            .map(|meta| meta.len())
-            .sum();
-        let streaming_dir = dir.join(GIGAAM_STREAMING_DIR_NAME);
-        let supports_streaming = GIGAAM_STREAMING_FILES
-            .iter()
-            .all(|name| streaming_dir.join(name).is_file());
-        let info = ModelInfo {
-            id: GIGAAM_MODEL_ID.to_string(),
-            name: "GigaAM v4 (RU/EN)".to_string(),
-            description: "Русский и английский, офлайн, пунктуация и регистр.".to_string(),
-            filename: GIGAAM_DIR_NAME.to_string(),
-            source: ModelSource::Local,
-            size_mb: size_bytes / 1_000_000,
-            is_downloaded: true,
-            is_downloading: false,
-            partial_size: 0,
-            accuracy_score: 0.90,
-            speed_score: 0.85,
-            supports_translation: false,
-            is_recommended: false,
-            supported_languages: vec!["ru".to_string(), "en".to_string()],
-            supports_language_selection: false,
-            is_custom: true,
-            supports_streaming,
-            supports_language_detection: true,
-        };
-        available_models.insert(GIGAAM_MODEL_ID.to_string(), info);
-        info!("Discovered GigaAM-v4 ONNX bundle at {}", dir.display());
-    }
-
-    /// Register GigaAM Multilingual v2 when its bundle directory exists. The
-    /// encoder stores most weights as external-data files next to the `.onnx`
-    /// graph, so the bundle is a directory of many files; size sums all of it.
-    fn discover_gigaam_multilingual_model(
-        models_dir: &Path,
-        available_models: &mut HashMap<String, ModelInfo>,
-    ) {
-        let dir = models_dir.join(GIGAAM_MULTILINGUAL_DIR_NAME);
-        if !GIGAAM_MULTILINGUAL_REQUIRED_FILES
-            .iter()
-            .all(|name| dir.join(name).is_file())
-        {
-            return;
-        }
-        fn dir_size(path: &Path) -> u64 {
-            fs::read_dir(path)
-                .map(|entries| {
-                    entries
-                        .flatten()
-                        .map(|entry| {
-                            let meta = entry.metadata().ok();
-                            match meta {
-                                Some(meta) if meta.is_dir() => dir_size(&entry.path()),
-                                Some(meta) => meta.len(),
-                                None => 0,
-                            }
-                        })
-                        .sum()
-                })
-                .unwrap_or(0)
-        }
-        let info = ModelInfo {
-            id: GIGAAM_MULTILINGUAL_MODEL_ID.to_string(),
-            name: "GigaAM Multilingual v2".to_string(),
-            description: "21 язык, офлайн, пунктуация и регистр.".to_string(),
-            filename: GIGAAM_MULTILINGUAL_DIR_NAME.to_string(),
-            source: ModelSource::Local,
-            size_mb: dir_size(&dir) / 1_000_000,
-            is_downloaded: true,
-            is_downloading: false,
-            partial_size: 0,
-            accuracy_score: 0.92,
-            speed_score: 0.80,
-            supports_translation: false,
-            is_recommended: false,
-            supported_languages: GIGAAM_MULTILINGUAL_LANGUAGES
-                .iter()
-                .map(|lang| lang.to_string())
-                .collect(),
-            supports_language_selection: false,
-            is_custom: true,
-            supports_streaming: false,
-            supports_language_detection: true,
-        };
-        available_models.insert(GIGAAM_MULTILINGUAL_MODEL_ID.to_string(), info);
-        info!(
-            "Discovered GigaAM Multilingual v2 ONNX bundle at {}",
-            dir.display()
+    /// List the GigaAM ONNX bundles whether or not they're on disk, so the UI
+    /// can offer them for download and select them once installed.
+    /// `update_download_status` sets `is_downloaded` (and streaming support)
+    /// from the files in the models directory.
+    fn seed_gigaam_models(available_models: &mut HashMap<String, ModelInfo>) {
+        available_models.insert(
+            GIGAAM_MODEL_ID.to_string(),
+            ModelInfo {
+                id: GIGAAM_MODEL_ID.to_string(),
+                name: "GigaAM v4 (RU/EN)".to_string(),
+                description: "Русский и английский, офлайн, пунктуация и регистр.".to_string(),
+                filename: GIGAAM_DIR_NAME.to_string(),
+                source: ModelSource::Bundle,
+                size_mb: gigaam::GIGAAM_V4.size_mb(),
+                is_downloaded: false,
+                is_downloading: false,
+                partial_size: 0,
+                accuracy_score: 0.90,
+                speed_score: 0.85,
+                supports_translation: false,
+                is_recommended: false,
+                supported_languages: vec!["ru".to_string(), "en".to_string()],
+                supports_language_selection: false,
+                is_custom: false,
+                supports_streaming: false,
+                supports_language_detection: true,
+            },
+        );
+        available_models.insert(
+            GIGAAM_MULTILINGUAL_MODEL_ID.to_string(),
+            ModelInfo {
+                id: GIGAAM_MULTILINGUAL_MODEL_ID.to_string(),
+                name: "GigaAM Multilingual v2".to_string(),
+                description: "21 язык, офлайн, пунктуация и регистр.".to_string(),
+                filename: GIGAAM_MULTILINGUAL_DIR_NAME.to_string(),
+                source: ModelSource::Bundle,
+                size_mb: gigaam::GIGAAM_MULTILINGUAL_V2.size_mb(),
+                is_downloaded: false,
+                is_downloading: false,
+                partial_size: 0,
+                accuracy_score: 0.92,
+                speed_score: 0.80,
+                supports_translation: false,
+                is_recommended: false,
+                supported_languages: GIGAAM_MULTILINGUAL_LANGUAGES
+                    .iter()
+                    .map(|lang| lang.to_string())
+                    .collect(),
+                supports_language_selection: false,
+                is_custom: false,
+                supports_streaming: false,
+                supports_language_detection: true,
+            },
         );
     }
 
@@ -2431,6 +2387,9 @@ impl ModelManager {
             ModelSource::Local => {
                 return Err(anyhow::anyhow!("No download source for model"));
             }
+            ModelSource::Bundle => {
+                return self.download_bundle_model(&model_info).await;
+            }
         };
         let model_path = self.models_dir.join(&model_info.filename);
         let partial_path = self
@@ -2519,6 +2478,145 @@ impl ModelManager {
         Ok(())
     }
 
+    /// Download a GigaAM-style bundle: pinned `.tar.gz` release archives are
+    /// fetched one by one into a staging directory, verified, extracted, and
+    /// the completed staging tree is moved into `models_dir/<filename>`.
+    /// Archives already extracted by an interrupted attempt are skipped, and
+    /// the archive being downloaded resumes from its partial file.
+    async fn download_bundle_model(&self, model_info: &ModelInfo) -> Result<()> {
+        let model_id = model_info.id.as_str();
+        let spec = gigaam::spec_for(model_id)
+            .ok_or_else(|| anyhow::anyhow!("No bundle source for model: {}", model_id))?;
+        let model_path = self.models_dir.join(&model_info.filename);
+        let partial_dir = self
+            .models_dir
+            .join(format!("{}.partial", &model_info.filename));
+
+        // Don't download if the complete bundle already exists.
+        if model_path.exists() {
+            if partial_dir.exists() {
+                let _ = fs::remove_dir_all(&partial_dir);
+            }
+            self.update_download_status()?;
+            return Ok(());
+        }
+
+        {
+            let mut models = self.available_models.lock().unwrap();
+            if let Some(model) = models.get_mut(model_id) {
+                model.is_downloading = true;
+            }
+        }
+
+        let cancel_token = CancellationToken::new();
+        {
+            let mut flags = self.cancel_flags.lock().unwrap();
+            flags.insert(model_id.to_string(), cancel_token.clone());
+        }
+
+        // Guard cleans up is_downloading and cancel_flags on every error path;
+        // disarmed only on success, which sets is_downloaded itself.
+        let mut cleanup = DownloadCleanup {
+            available_models: &self.available_models,
+            cancel_flags: &self.cancel_flags,
+            model_id: model_id.to_string(),
+            disarmed: false,
+        };
+
+        fs::create_dir_all(&partial_dir)?;
+        let total_bytes = spec.total_bytes();
+        let mut completed_bytes: u64 = 0;
+
+        for (index, archive) in spec.archives.iter().enumerate() {
+            if cancel_token.is_cancelled() {
+                info!("Download cancelled for: {}", model_id);
+                return Ok(());
+            }
+            let marker = partial_dir.join(format!(".extracted-{}", index));
+            if marker.is_file() {
+                completed_bytes += archive.size_bytes;
+                continue;
+            }
+            let archive_path = partial_dir.join(archive.name);
+            let target = ProgressTarget {
+                model_id: model_id.to_string(),
+                offset: completed_bytes,
+                total: Some(total_bytes),
+            };
+            match self
+                .download_http_resumable(
+                    &target,
+                    archive.url,
+                    &archive_path,
+                    Some(archive.size_bytes),
+                    Some(archive.sha256),
+                    &cancel_token,
+                )
+                .await?
+            {
+                HttpDownloadOutcome::Cancelled => {
+                    info!("Download cancelled for: {}", model_id);
+                    return Ok(());
+                }
+                HttpDownloadOutcome::Completed => {}
+            }
+
+            let archive_for_task = archive_path.clone();
+            let dest = partial_dir.clone();
+            tokio::task::spawn_blocking(move || gigaam::extract_archive(&archive_for_task, &dest))
+                .await
+                .map_err(|e| anyhow::anyhow!("Bundle extraction task panicked: {}", e))??;
+            let _ = fs::remove_file(&archive_path);
+            fs::write(&marker, b"1")?;
+            completed_bytes += archive.size_bytes;
+            if cancel_token.is_cancelled() {
+                info!("Download cancelled for: {}", model_id);
+                return Ok(());
+            }
+        }
+
+        // A bundle missing a file its loader needs is not installed.
+        for name in spec.required_files {
+            if !partial_dir.join(name).is_file() {
+                return Err(anyhow::anyhow!(
+                    "Downloaded bundle for {} is missing {}",
+                    model_id,
+                    name
+                ));
+            }
+        }
+
+        if model_path.exists() {
+            fs::remove_dir_all(&model_path)?;
+        }
+        fs::rename(&partial_dir, &model_path)?;
+
+        cleanup.disarmed = true;
+        {
+            let mut models = self.available_models.lock().unwrap();
+            if let Some(model) = models.get_mut(model_id) {
+                model.is_downloading = false;
+                model.is_downloaded = true;
+                model.partial_size = 0;
+                if model_id == GIGAAM_MODEL_ID {
+                    let stream_dir = model_path.join(GIGAAM_STREAMING_DIR_NAME);
+                    model.supports_streaming = GIGAAM_STREAMING_FILES
+                        .iter()
+                        .all(|name| stream_dir.join(name).is_file());
+                }
+            }
+        }
+        self.cancel_flags.lock().unwrap().remove(model_id);
+
+        let _ = self.app_handle.emit("model-download-complete", model_id);
+        info!(
+            "Successfully downloaded bundle model {} to {:?}",
+            model_id, model_path
+        );
+
+        Ok(())
+    }
+
     pub fn delete_model(&self, model_id: &str) -> Result<()> {
         debug!("ModelManager: delete_model called for: {}", model_id);
 
@@ -2594,11 +2692,15 @@ impl ModelManager {
             deleted_something = true;
         }
 
-        // Delete partial file if it exists
+        // Delete partial file (or bundle staging directory) if it exists
         if partial_path.exists() {
-            info!("Deleting partial file at: {:?}", partial_path);
-            fs::remove_file(&partial_path)?;
-            info!("Partial file deleted successfully");
+            info!("Deleting partial model at: {:?}", partial_path);
+            if partial_path.is_dir() {
+                fs::remove_dir_all(&partial_path)?;
+            } else {
+                fs::remove_file(&partial_path)?;
+            }
+            info!("Partial model deleted successfully");
             deleted_something = true;
         }
 

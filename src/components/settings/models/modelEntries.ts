@@ -8,6 +8,7 @@ import { useSettings } from "@/hooks/useSettings";
 import { useModelCatalog } from "@/hooks/useModelCatalog";
 import { averageError, type Grading } from "@/lib/models/grading";
 import { downloadStateOf } from "@/lib/models/downloadState";
+import { isGigaamModel } from "@/lib/models/gigaam";
 import type { TableModel } from "@/components/shared/modelTable/context";
 import {
   isLegacyModel,
@@ -43,17 +44,24 @@ export const useModelEntries = () => {
   const { getSetting } = useSettings();
   const spoken = getSetting("spoken_languages");
   const langs = spoken?.length ? spoken : suggestedLanguages();
-  const { groups, grading } = useModelCatalog(langs);
+  const { groups, grading, gigaamModels } = useModelCatalog(langs);
   const infos = useModelStore((s) => s.models);
   const current = useModelStore((s) => s.currentModel);
 
   const entries = useMemo(
     () =>
       infos
+        // GigaAM has its own section on the page.
+        .filter((info) => !isGigaamModel(info))
         // Old .bin downloads only while they're still on disk.
         .filter((info) => !isLegacyModel(info) || info.is_downloaded)
         .map((info) => toTableModel(info, t)),
     [infos, t],
+  );
+
+  const gigaam = useMemo(
+    () => gigaamModels.map((info) => toTableModel(info, t)),
+    [gigaamModels, t],
   );
 
   const facts = useMemo((): Facts => {
@@ -101,7 +109,7 @@ export const useModelEntries = () => {
     };
   }, [entries, infos, current, facts]);
 
-  return { facts, lists };
+  return { facts, lists, gigaam };
 };
 
 /* ---------------- where a model is, and what pressing it does ---------------- */

@@ -36,6 +36,7 @@ import { OnboardingShell, ScreenHeader, ScreenMain } from "../OnboardingShell";
 import { useOnboardingStore } from "../onboardingStore";
 import { useDownloadWords } from "../DownloadStatus";
 import { languageName } from "@/lib/constants/languages";
+import { GIGAAM_BRAND } from "@/lib/models/gigaam";
 import type { ModelInfo } from "@/bindings";
 import type { CatalogModel, ModelRow, PickRole } from "@/lib/models/catalog";
 import {
@@ -94,7 +95,7 @@ export const Model: React.FC<ModelProps> = ({
   const { filters, setFilters, matches } = useModelFilters();
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const { picks, groups, offered, localModels, grading } = models;
+  const { picks, groups, offered, gigaamModels, localModels, grading } = models;
   const langs = grading.langs;
   const dense = langs.length > 5;
   // Shown regardless of settings: they're capabilities, as on the Models page.
@@ -103,7 +104,16 @@ export const Model: React.FC<ModelProps> = ({
   const previews = (m: CatalogModel) => has(m, "preview");
   const pick = picks.find((p) => p.role === "pick") ?? picks[0];
   const selectedId =
-    modelId ?? downloadId ?? pick?.model.id ?? localModels[0]?.id ?? null;
+    modelId ??
+    downloadId ??
+    pick?.model.id ??
+    gigaamModels[0]?.id ??
+    localModels[0]?.id ??
+    null;
+  const selectedGigaam =
+    selectedId !== null
+      ? gigaamModels.find((m) => m.id === selectedId)
+      : undefined;
   const selectedLocal =
     selectedId !== null
       ? localModels.find((m) => m.id === selectedId)
@@ -112,7 +122,7 @@ export const Model: React.FC<ModelProps> = ({
     !!id && picks.some((p) => p.model.id === id);
   // A model picked from the full list stays as a fourth card unless a pick.
   const extraId =
-    selectedId && !isPick(selectedId) && !selectedLocal
+    selectedId && !isPick(selectedId) && !selectedLocal && !selectedGigaam
       ? selectedId
       : isPick(extraModelId)
         ? null
@@ -201,14 +211,22 @@ export const Model: React.FC<ModelProps> = ({
     // open() is stable enough for a listener re-added with showAll
   }, [showAll]);
 
-  if (!selectedId || (!pick && !localModels.length)) return null;
+  if (!selectedId || (!pick && !gigaamModels.length && !localModels.length))
+    return null;
   const selected = byId.get(selectedId) ?? pick?.model;
 
   /* ---------------- the download ---------------- */
 
   // The downloading model's card shows progress; a failed one, its full card.
   const loading = downloadId ? byId.get(downloadId) : undefined;
-  const loadingState = models.downloadState(loading);
+  const loadingGigaam = downloadId
+    ? gigaamModels.find((m) => m.id === downloadId)
+    : undefined;
+  const loadingState = loading
+    ? models.downloadState(loading)
+    : loadingGigaam
+      ? models.stateFor(loadingGigaam)
+      : ({ state: "none" } as const);
   const lineFor = (id: string) =>
     id === downloadId &&
     (loadingState.state === "downloading" || loadingState.state === "checking");
@@ -480,6 +498,60 @@ export const Model: React.FC<ModelProps> = ({
     );
   };
 
+  /** GigaAM ONNX models: downloadable from the release, or ready if on disk. */
+  const gigaamRow = (info: ModelInfo) => {
+    const id = info.id;
+    const on = id === selectedId;
+    const state = models.stateFor(info);
+    const busy = state.state === "downloading" || state.state === "checking";
+    const failed = state.state === "failed";
+    return (
+      <button
+        key={id}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        {...vt(id)}
+        data-vt-row=""
+        onClick={() => choose(id, true)}
+        className={`relative flex w-full min-w-0 cursor-pointer flex-col items-stretch gap-[2px] rounded-card border-[1.5px] bg-background px-5 text-start text-small leading-[1.5] text-text hover:border-ink-3 hover:bg-wash [view-transition-class:mf-row_mf-box] ${on ? "border-plum-pick py-4" : "border-line py-[8px]"} ${busy ? "pb-[15px]" : ""}`}
+      >
+        <span className="flex min-w-0 items-center gap-[10px] whitespace-nowrap">
+          {mark(id, on)}
+          <b {...vt(id, "r")} className={`${roleBase} text-label text-text`}>
+            {GIGAAM_BRAND}
+          </b>
+          <span {...vt(id, "s")} className={`${sizeClass} ms-auto`}>
+            {formatModelSize(info.size_mb)}
+          </span>
+        </span>
+        <span className="flex min-w-0 flex-col items-start">
+          <span
+            {...vt(id, "n")}
+            className={`max-w-full overflow-hidden text-ellipsis whitespace-nowrap font-semibold ${on ? "font-display text-name font-[650] leading-[1.2] tracking-[-0.01em] text-ink-2" : "text-small text-ink-2"}`}
+          >
+            {getTranslatedModelName(info, t)}
+          </span>
+          {(on || failed) && info.description && (
+            <span {...vt(id, "d")} className="mt-[2px] text-ink-2">
+              {failed
+                ? t("onboarding.download.failed")
+                : getTranslatedModelDescription(info, t)}
+            </span>
+          )}
+        </span>
+        {busy && (
+          <span {...vt(id, "g")} className="absolute inset-x-5 bottom-[6px]">
+            <ProgressLine
+              value={state.state === "downloading" ? state.progress : 1}
+              busy={state.state === "checking"}
+            />
+          </span>
+        )}
+      </button>
+    );
+  };
+
   /** Models already on this computer (GigaAM, custom files): no download. */
   const localRow = (info: ModelInfo) => {
     const id = info.id;
@@ -525,11 +597,13 @@ export const Model: React.FC<ModelProps> = ({
 
   // Nothing to download for a model on disk, or the one already downloading.
   // Its download stopped: the button downloads it again.
-  const selectedState = selectedLocal
-    ? "ready"
-    : selected
-      ? models.downloadState(selected).state
-      : "none";
+  const selectedState = selectedGigaam
+    ? models.stateFor(selectedGigaam).state
+    : selectedLocal
+      ? "ready"
+      : selected
+        ? models.downloadState(selected).state
+        : "none";
   const continuing =
     selectedState === "ready" ||
     (downloadId === selectedId && selectedState !== "failed");
@@ -538,6 +612,9 @@ export const Model: React.FC<ModelProps> = ({
     loading && loading.id !== selectedId && loadingState.state === "downloading"
       ? { name: loading.name, percent: words.percent(loadingState) }
       : null;
+  const selectedSize = selected
+    ? sizeOf(selected)
+    : formatModelSize((selectedGigaam ?? selectedLocal)?.size_mb);
   const primary = (
     <Button variant="primary" size="lg" onClick={() => onChoose(selectedId)}>
       {continuing
@@ -546,7 +623,7 @@ export const Model: React.FC<ModelProps> = ({
             switching
               ? "onboarding.model.downloadInstead"
               : "onboarding.model.download",
-            { size: selected ? sizeOf(selected) : "" },
+            { size: selectedSize },
           )}
     </Button>
   );
@@ -602,6 +679,7 @@ export const Model: React.FC<ModelProps> = ({
             aria-label={t("onboarding.model.label")}
             className="flex w-full flex-none flex-col gap-[8px] text-start"
           >
+            {gigaamModels.map(gigaamRow)}
             {localModels.map(localRow)}
             {items}
           </div>
@@ -611,7 +689,10 @@ export const Model: React.FC<ModelProps> = ({
             className="mt-[8px] flex h-[38px] flex-none cursor-pointer items-center gap-[8px] self-stretch rounded-card border-[1.5px] border-dashed border-line-strong px-[20px] text-start text-small font-semibold text-ink-2 hover:border-solid hover:bg-wash hover:text-text"
           >
             {t("onboarding.model.showAll", {
-              count: models.offered.length + localModels.length,
+              count:
+                models.offered.length +
+                gigaamModels.length +
+                localModels.length,
             })}
             <Chevron />
           </button>
@@ -623,9 +704,16 @@ export const Model: React.FC<ModelProps> = ({
   /* ---------------- every model ---------------- */
 
   const kept = (rows: ModelRow[]) => entriesFor(rows).filter(matches);
+  const gigaamEntries = gigaamModels.map((info) => toTableModel(info, t));
   const localEntries = localModels.map((info) => toTableModel(info, t));
-  // Installed local models, picks, then the rest by value; models missing a language last.
+  // GigaAM, installed local models, picks, then the rest by value; models
+  // missing a language last.
   const sections: TableSection[] = [
+    {
+      key: "gigaam",
+      label: "GigaAM",
+      rows: gigaamEntries.filter(matches),
+    },
     {
       key: "local",
       label: t("modelSelector.custom"),

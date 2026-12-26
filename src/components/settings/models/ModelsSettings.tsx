@@ -50,8 +50,9 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
 }) => {
   const { t } = useTranslation();
   const loading = useModelStore((s) => s.loading);
-  const { facts, lists } = useModelEntries();
+  const { facts, lists, gigaam } = useModelEntries();
   const { filters, setFilters, searching, matches } = useModelFilters();
+  const gigaamRows = gigaam.filter(matches);
   const [more, setMore] = useState(false);
 
   if (loading) {
@@ -83,8 +84,15 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
     </button>
   );
 
+  const gigaamSection: TableSection = {
+    key: "gigaam",
+    label: "GigaAM",
+    rows: gigaamRows,
+  };
+
   const sections: TableSection[] = searching
     ? [
+        gigaamSection,
         {
           key: "yours",
           label: t("settings.models.sections.yours"),
@@ -108,6 +116,7 @@ export const ModelsSettings: React.FC<ModelsSettingsProps> = ({
         },
       ]
     : [
+        gigaamSection,
         {
           key: "yours",
           label: (

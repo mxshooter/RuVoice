@@ -1,3 +1,4 @@
+import type { ModelInfo } from "@/bindings";
 import { useModelStore } from "@/stores/modelStore";
 import { useModelCatalog } from "@/hooks/useModelCatalog";
 import type { CatalogModel } from "@/lib/models/catalog";
@@ -33,20 +34,51 @@ export const useOnboardingModels = (languages: string[]) => {
       : s;
   };
 
+  /** State of a model that already has its ModelInfo (GigaAM, local models). */
+  const infoState = (info: ModelInfo | undefined): DownloadState => {
+    if (!info) return { state: "none" };
+    const s = downloadStateOf(sources, info.id);
+    return s.state === "none" && info.id === failedId ? { state: "failed" } : s;
+  };
+
+  /** State of a catalog model or a ModelInfo (GigaAM/local). */
+  const stateFor = (
+    model: CatalogModel | ModelInfo | undefined,
+  ): DownloadState => {
+    if (!model) return { state: "none" };
+    return "source" in model ? infoState(model) : downloadState(model);
+  };
+
   /** Download a model; if it stops while it's still the pick, say so. */
   const startDownload = (model: CatalogModel) => {
     const info = models.infoFor(model);
     if (!info) return;
+    startInfoDownload(info, model.id);
+  };
+
+  const startInfoDownload = (info: ModelInfo, key: string) => {
     useOnboardingStore.getState().set({ downloadFailed: false });
     download(info.id).then((ok) => {
       const onboarding = useOnboardingStore.getState();
       const done = useModelStore
         .getState()
         .models.some((m) => m.id === info.id && m.is_downloaded);
-      if (!ok && !done && onboarding.downloadId === model.id)
+      if (!ok && !done && onboarding.downloadId === key)
         onboarding.set({ downloadFailed: true });
     });
   };
 
-  return { ...models, downloadState, startDownload };
+  /** Download either kind of model (catalog or ModelInfo). */
+  const startFor = (model: CatalogModel | ModelInfo) => {
+    if ("source" in model) startInfoDownload(model, model.id);
+    else startDownload(model);
+  };
+
+  return {
+    ...models,
+    downloadState,
+    startDownload,
+    stateFor,
+    startFor,
+  };
 };

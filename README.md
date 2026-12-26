@@ -13,19 +13,16 @@ RuVoice — открытый форк [Handy](https://github.com/cjpais/Handy) (
 - Русский интерфейс (ru-локаль уже есть в Handy).
 - Сделано: потоковое распознавание (160 мс) с живым предпросмотром, словарь терминов (кириллица и транслитерация), GigaAM Multilingual v2. Позже: профили текста.
 
+## Модели GigaAM
 
-## Модель GigaAM v4 (локально)
+**GigaAM v4 (RU/EN)** (с живым предпросмотром, 160 мс) и **GigaAM Multilingual v2** (21 язык) скачиваются прямо в приложении — на шаге выбора модели в онбординге или в Настройках → Модели, в разделе **GigaAM**. Обе работают через встроенный ONNX Runtime (`crates/gigaam-core`), без Python.
 
-Пока модель ставится вручную (без хостинга и авто-скачивания):
+Для разработки бандлы можно экспортировать и установить вручную (см. [scripts/gigaam/README.md](scripts/gigaam/README.md)):
 
 ```bash
-# 1) один раз экспортировать бандл (см. scripts/gigaam/README.md)
 python scripts/gigaam/export_onnx.py --out models/gigaam-v4-onnx
-# 2) скопировать его в каталог данных приложения
 scripts/gigaam/install_local.sh models/gigaam-v4-onnx
 ```
-
-Затем перезапустите RuVoice (или нажмите «Пересканировать» в Настройках → Модели) и выберите **GigaAM v4 (RU/EN)**. Модель появится в списке как «своя» и будет работать через встроенный ONNX Runtime (`crates/gigaam-core`), без Python.
 
 ## Сборка из исходников
 
