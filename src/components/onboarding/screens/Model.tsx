@@ -36,7 +36,12 @@ import { OnboardingShell, ScreenHeader, ScreenMain } from "../OnboardingShell";
 import { useOnboardingStore } from "../onboardingStore";
 import { useDownloadWords } from "../DownloadStatus";
 import { languageName } from "@/lib/constants/languages";
+import type { ModelInfo } from "@/bindings";
 import type { CatalogModel, ModelRow, PickRole } from "@/lib/models/catalog";
+import {
+  getTranslatedModelDescription,
+  getTranslatedModelName,
+} from "@/lib/utils/modelTranslation";
 import type { useOnboardingModels } from "../useOnboardingModels";
 import { moveModels } from "./modelTransitions";
 import "./modelTransitions.css";
@@ -89,7 +94,7 @@ export const Model: React.FC<ModelProps> = ({
   const { filters, setFilters, matches } = useModelFilters();
   const rootRef = useRef<HTMLDivElement>(null);
 
-  const { picks, groups, offered, grading } = models;
+  const { picks, groups, offered, localModels, grading } = models;
   const langs = grading.langs;
   const dense = langs.length > 5;
   // Shown regardless of settings: they're capabilities, as on the Models page.
@@ -97,12 +102,17 @@ export const Model: React.FC<ModelProps> = ({
     m.capabilities[CAPABILITIES[c].flag];
   const previews = (m: CatalogModel) => has(m, "preview");
   const pick = picks.find((p) => p.role === "pick") ?? picks[0];
-  const selectedId = modelId ?? downloadId ?? pick?.model.id ?? null;
+  const selectedId =
+    modelId ?? downloadId ?? pick?.model.id ?? localModels[0]?.id ?? null;
+  const selectedLocal =
+    selectedId !== null
+      ? localModels.find((m) => m.id === selectedId)
+      : undefined;
   const isPick = (id: string | null) =>
     !!id && picks.some((p) => p.model.id === id);
   // A model picked from the full list stays as a fourth card unless a pick.
   const extraId =
-    selectedId && !isPick(selectedId)
+    selectedId && !isPick(selectedId) && !selectedLocal
       ? selectedId
       : isPick(extraModelId)
         ? null
@@ -191,8 +201,8 @@ export const Model: React.FC<ModelProps> = ({
     // open() is stable enough for a listener re-added with showAll
   }, [showAll]);
 
-  if (!pick || !selectedId) return null;
-  const selected = byId.get(selectedId) ?? pick.model;
+  if (!selectedId || (!pick && !localModels.length)) return null;
+  const selected = byId.get(selectedId) ?? pick?.model;
 
   /* ---------------- the download ---------------- */
 
@@ -470,11 +480,56 @@ export const Model: React.FC<ModelProps> = ({
     );
   };
 
+  /** Models already on this computer (GigaAM, custom files): no download. */
+  const localRow = (info: ModelInfo) => {
+    const id = info.id;
+    const on = id === selectedId;
+    return (
+      <button
+        key={id}
+        type="button"
+        role="radio"
+        aria-checked={on}
+        {...vt(id)}
+        data-vt-row=""
+        onClick={() => choose(id, true)}
+        className={`relative grid w-full min-w-0 cursor-pointer grid-cols-[18px_minmax(0,1fr)_auto] items-center gap-x-[10px] rounded-card border-[1.5px] bg-background px-5 text-start text-small leading-[1.5] text-text hover:border-ink-3 hover:bg-wash [view-transition-class:mf-row_mf-box] ${on ? "border-plum-pick py-4" : "border-line py-2"}`}
+      >
+        {mark(id, on)}
+        <span className="flex min-w-0 flex-col items-start">
+          <span className="flex min-w-0 max-w-full items-baseline gap-[8px] whitespace-nowrap">
+            <b {...vt(id, "r")} className={`${roleBase} text-label text-text`}>
+              {t("modelSelector.custom")}
+            </b>
+          </span>
+          <span
+            {...vt(id, "n")}
+            className={`min-w-0 max-w-full overflow-hidden text-ellipsis whitespace-nowrap font-semibold ${on ? "font-display text-name font-[650] leading-[1.2] tracking-[-0.01em] text-ink-2" : "text-small text-ink-2"}`}
+          >
+            {getTranslatedModelName(info, t)}
+          </span>
+          {on && info.description && (
+            <span {...vt(id, "d")} className="mt-[2px] text-ink-2">
+              {getTranslatedModelDescription(info, t)}
+            </span>
+          )}
+        </span>
+        <span {...vt(id, "s")} className={`${sizeClass} ms-0`}>
+          {formatModelSize(info.size_mb)}
+        </span>
+      </button>
+    );
+  };
+
   /* ---------------- the footer ---------------- */
 
   // Nothing to download for a model on disk, or the one already downloading.
   // Its download stopped: the button downloads it again.
-  const selectedState = models.downloadState(selected).state;
+  const selectedState = selectedLocal
+    ? "ready"
+    : selected
+      ? models.downloadState(selected).state
+      : "none";
   const continuing =
     selectedState === "ready" ||
     (downloadId === selectedId && selectedState !== "failed");
@@ -491,7 +546,7 @@ export const Model: React.FC<ModelProps> = ({
             switching
               ? "onboarding.model.downloadInstead"
               : "onboarding.model.download",
-            { size: sizeOf(selected) },
+            { size: selected ? sizeOf(selected) : "" },
           )}
     </Button>
   );
@@ -547,6 +602,7 @@ export const Model: React.FC<ModelProps> = ({
             aria-label={t("onboarding.model.label")}
             className="flex w-full flex-none flex-col gap-[8px] text-start"
           >
+            {localModels.map(localRow)}
             {items}
           </div>
           <button
@@ -554,7 +610,9 @@ export const Model: React.FC<ModelProps> = ({
             onClick={() => open()}
             className="mt-[8px] flex h-[38px] flex-none cursor-pointer items-center gap-[8px] self-stretch rounded-card border-[1.5px] border-dashed border-line-strong px-[20px] text-start text-small font-semibold text-ink-2 hover:border-solid hover:bg-wash hover:text-text"
           >
-            {t("onboarding.model.showAll", { count: models.offered.length })}
+            {t("onboarding.model.showAll", {
+              count: models.offered.length + localModels.length,
+            })}
             <Chevron />
           </button>
         </ScreenMain>
@@ -565,8 +623,14 @@ export const Model: React.FC<ModelProps> = ({
   /* ---------------- every model ---------------- */
 
   const kept = (rows: ModelRow[]) => entriesFor(rows).filter(matches);
-  // Picks, then the rest by value; models missing a language last.
+  const localEntries = localModels.map((info) => toTableModel(info, t));
+  // Installed local models, picks, then the rest by value; models missing a language last.
   const sections: TableSection[] = [
+    {
+      key: "local",
+      label: t("modelSelector.custom"),
+      rows: localEntries.filter(matches),
+    },
     {
       key: "fits",
       label: t("onboarding.model.model"),

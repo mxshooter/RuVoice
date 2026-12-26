@@ -9,6 +9,7 @@ import {
 } from "@/lib/models/catalog";
 import { makeGrading } from "@/lib/models/grading";
 import { repoIdOf } from "@/lib/models/retired";
+import { isInstalledLocalModel } from "@/lib/models/localModels";
 import { useMachineTier } from "./useMachineTier";
 
 /**
@@ -34,6 +35,12 @@ export const useModelCatalog = (languages: string[]) => {
   const offered = useMemo(
     () => CURATED_ASR.filter((m) => infoByRepo.has(m.repository)),
     [infoByRepo],
+  );
+
+  /** Models on disk outside the catalog (GigaAM ONNX bundles, custom files). */
+  const localModels = useMemo(
+    () => infos.filter(isInstalledLocalModel),
+    [infos],
   );
 
   // Keyed by the codes: callers may pass a new array every render.
@@ -62,5 +69,14 @@ export const useModelCatalog = (languages: string[]) => {
   const catalogFor = (infoId: string): CatalogModel | undefined =>
     offered.find((m) => infoByRepo.get(m.repository)?.id === infoId);
 
-  return { tier, offered, picks, groups, grading, infoFor, catalogFor };
+  return {
+    tier,
+    offered,
+    localModels,
+    picks,
+    groups,
+    grading,
+    infoFor,
+    catalogFor,
+  };
 };

@@ -20,7 +20,6 @@ import { useOnboardingStore } from "../onboardingStore";
 import { useTryEngine } from "../useTryEngine";
 import { MicrophoneDropdown } from "../../settings/MicrophoneSelector";
 import { useSettings } from "@/hooks/useSettings";
-import type { CatalogModel } from "@/lib/models/catalog";
 import "./tryit.css";
 
 type Mood = "point" | "listen" | "cheer" | "oops" | "ready" | "windup";
@@ -153,7 +152,7 @@ interface TryItProps {
   os: OSType;
   /** Open directly on All set. */
   finished: boolean;
-  model: CatalogModel | undefined;
+  model: { name: string } | undefined;
   /** The model is on disk. */
   ready: boolean;
   /** Download status, shown in All set's panel while in progress. */
