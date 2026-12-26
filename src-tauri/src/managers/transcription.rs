@@ -12,7 +12,7 @@ use crate::language_detection::speech::speech_head;
 use crate::language_detection::{
     IdentifyError, LanguageDecision, LanguageDetector, LanguageSource, Plan,
 };
-use crate::managers::audio::{create_smoothed_detector, AudioRecordingManager};
+use crate::managers::audio::{create_detector, create_smoothed_detector, AudioRecordingManager};
 use crate::managers::model::{
     ModelManager, GIGAAM_MODEL_ID, GIGAAM_MULTILINGUAL_MODEL_ID, GIGAAM_STREAMING_DIR_NAME,
 };
@@ -1326,23 +1326,54 @@ impl TranscriptionManager {
             return Ok(None);
         }
 
-        let started = Instant::now();
-        let transcription = loaded
-            .model
-            .transcribe(audio)
-            .map_err(|e| anyhow::anyhow!("GigaAM transcription failed: {e}"))?;
         let audio_secs = audio.len() as f64 / 16_000.0;
+        if chunking::is_silent(audio) {
+            info!("GigaAM skipped {:.2}s of silent audio", audio_secs);
+            return Ok(Some(RunOutcome {
+                setup: gigaam_run_setup(),
+                text: String::new(),
+                model_detected_language: None,
+            }));
+        }
+
+        let started = Instant::now();
+        // Cut long recordings at pauses so each run stays inside GigaAM's
+        // context window. The VAD is only loaded when the clip is long enough
+        // to need cutting.
+        let settings = get_settings(&self.app_handle);
+        let app_handle = self.app_handle.clone();
+        let backend = settings.vad_backend;
+        let mut chunker =
+            chunking::Chunker::new(Box::new(move || create_detector(backend, &app_handle)));
+        let mut chunks = chunker.push(audio.to_vec());
+        chunks.extend(chunker.finish());
+
+        let mut texts = Vec::with_capacity(chunks.len());
+        for chunk in &chunks {
+            // GigaAM's mel extractor needs at least one 320-sample window; a
+            // silent chunk would only invite invented text.
+            if chunk.len() < gigaam_core::features::WIN_LENGTH || chunking::is_silent(chunk) {
+                continue;
+            }
+            let transcription = loaded
+                .model
+                .transcribe(chunk)
+                .map_err(|e| anyhow::anyhow!("GigaAM transcription failed: {e}"))?;
+            texts.push(transcription.e2e);
+        }
+        let text = chunking::join_transcripts(&texts);
         let elapsed_secs = started.elapsed().as_secs_f64();
         info!(
-            "GigaAM transcribed {:.2}s of audio in {:.3}s ({:.1}x real-time, head=e2e)",
+            "GigaAM transcribed {:.2}s of audio in {:.3}s ({:.1}x real-time, head=e2e, chunks={})",
             audio_secs,
             elapsed_secs,
-            audio_secs / elapsed_secs.max(f64::EPSILON)
+            audio_secs / elapsed_secs.max(f64::EPSILON),
+            chunks.len()
         );
 
         Ok(Some(RunOutcome {
             setup: gigaam_run_setup(),
-            text: transcription.e2e,
+            text,
             model_detected_language: None,
         }))
     }

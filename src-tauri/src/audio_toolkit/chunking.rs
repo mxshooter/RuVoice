@@ -24,6 +24,13 @@ const TARGET_SECONDS: f64 = 30.0;
 /// Audio up to this many samples is decoded in one piece; longer audio is cut.
 const MAX_CHUNK_SAMPLES: usize = 40 * RATE;
 const MIN_CHUNK_SAMPLES: usize = 5 * RATE;
+/// Frame length for the silence gate (30 ms at 16 kHz).
+const SILENCE_FRAME_SAMPLES: usize = 30 * RATE / 1000;
+/// RMS level a frame must reach to count as speech (about -50 dBFS).
+const SILENCE_FRAME_RMS: f32 = 0.003;
+/// Speech needs this many loud frames in any window of the frames below.
+const SILENCE_WINDOW_FRAMES: usize = 14;
+const SILENCE_SPEECH_FRAMES: usize = 10;
 /// Live, a cut is only final once this much audio past its window is scored:
 /// then no cut it allows can leave a short rest, so live cuts match the plan
 /// for the whole clip.
@@ -163,6 +170,39 @@ fn plan_cuts(candidates: &[CutCandidate], samples: usize, from: usize) -> Vec<us
         cuts.push(start);
     }
     cuts
+}
+
+/// Whether a clip has no speech-level energy at all: its overall RMS is below
+/// the gate and no 14-frame (420 ms) window holds 10 loud 30 ms frames. This
+/// catches near-silent recordings before a model can invent text from them; a
+/// quiet word surrounded by silence still passes.
+pub fn is_silent(audio: &[f32]) -> bool {
+    if audio.is_empty() {
+        return true;
+    }
+    let overall_rms = (audio.iter().map(|&s| s * s).sum::<f32>() / audio.len() as f32).sqrt();
+    if overall_rms >= SILENCE_FRAME_RMS {
+        return false;
+    }
+    let mut recent = [false; SILENCE_WINDOW_FRAMES];
+    let mut next = 0usize;
+    let mut loud = 0usize;
+    for frame in audio.chunks_exact(SILENCE_FRAME_SAMPLES) {
+        let rms = (frame.iter().map(|&s| s * s).sum::<f32>() / frame.len() as f32).sqrt();
+        let is_loud = rms >= SILENCE_FRAME_RMS;
+        if recent[next] {
+            loud -= 1;
+        }
+        recent[next] = is_loud;
+        if is_loud {
+            loud += 1;
+        }
+        next = (next + 1) % SILENCE_WINDOW_FRAMES;
+        if loud >= SILENCE_SPEECH_FRAMES {
+            return false;
+        }
+    }
+    true
 }
 
 /// Makes a fresh scorer for one clip.
@@ -612,5 +652,35 @@ mod tests {
         chunks.extend(chunker.finish());
         assert_eq!(cuts(&chunks), vec![29.5]);
         assert_eq!(chunks.concat(), pcm, "no audio lost");
+    }
+    #[test]
+    fn silence_gate_skips_empty_and_noise() {
+        assert!(is_silent(&[]));
+        assert!(is_silent(&vec![0.0; RATE]));
+        assert!(is_silent(&vec![0.001; RATE]));
+    }
+
+    #[test]
+    fn silence_gate_passes_speech() {
+        assert!(!is_silent(&vec![0.1; RATE / 2]));
+    }
+
+    #[test]
+    fn silence_gate_keeps_a_quiet_word_in_silence() {
+        // Align the burst with the 30 ms frame grid.
+        let frame = 30 * RATE / 1000;
+        let start = 60 * frame;
+        let mut audio = vec![0.0f32; 4 * RATE];
+        for sample in &mut audio[start..start + 10 * frame] {
+            *sample = 0.01;
+        }
+        assert!(!is_silent(&audio));
+
+        // Nine loud frames are below the "10 of 14" threshold.
+        let mut short = vec![0.0f32; 4 * RATE];
+        for sample in &mut short[start..start + 9 * frame] {
+            *sample = 0.01;
+        }
+        assert!(is_silent(&short));
     }
 }
