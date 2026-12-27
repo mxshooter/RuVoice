@@ -3,7 +3,9 @@ import fs from "node:fs";
 
 const [, , svgPath, pngPath, width = "1024"] = process.argv;
 if (!svgPath || !pngPath) {
-  console.error("usage: bun scripts/release/render_svg.mjs <input.svg> <output.png> [width]");
+  console.error(
+    "usage: bun scripts/release/render_svg.mjs <input.svg> <output.png> [width]",
+  );
   process.exit(1);
 }
 const svg = fs.readFileSync(svgPath, "utf8");

@@ -43,6 +43,7 @@
         libxtst
         gtk-layer-shell
         openssl
+        onnxruntime
         vulkan-loader
         vulkan-headers
         shaderc
@@ -160,6 +161,11 @@
 
             env = commonEnv pkgs // {
               OPENSSL_NO_VENDOR = "1";
+              # GigaAM runs on ONNX Runtime (ort-sys). The Nix build sandbox has
+              # no network, so link the nixpkgs onnxruntime instead of letting
+              # ort-sys download prebuilt binaries from cdn.pyke.io.
+              ORT_LIB_LOCATION = "${pkgs.onnxruntime}/lib";
+              ORT_PREFER_DYNAMIC_LINK = "1";
             };
 
             preFixup = ''

@@ -58,10 +58,7 @@ const readMacAccessibility = async (
 
 /** macOS's answers: `[accessibility, microphone]`. */
 const readMac = (override: boolean) =>
-  Promise.all([
-    readMacAccessibility(override),
-    checkMicrophonePermission(),
-  ]);
+  Promise.all([readMacAccessibility(override), checkMicrophonePermission()]);
 
 const currentPlatform = (): PermissionPlatform => {
   const p = platform();
@@ -222,7 +219,13 @@ export const usePermissions = (preview: boolean): Permissions => {
         }
       }
     }, 1000);
-  }, [accessibilityOverride, hasWindowsMicrophoneAccess, isWindows, onAllGranted, t]);
+  }, [
+    accessibilityOverride,
+    hasWindowsMicrophoneAccess,
+    isWindows,
+    onAllGranted,
+    t,
+  ]);
 
   useEffect(() => stopPolling, []);
 
@@ -240,11 +243,7 @@ export const usePermissions = (preview: boolean): Permissions => {
       const [acc, mic] = await readMac(accessibilityOverride);
       setAccessibilityLimited(acc === "limited");
       setAccessibility((prev) =>
-        prev === "waiting"
-          ? acc === "granted"
-            ? "granted"
-            : "needed"
-          : prev,
+        prev === "waiting" ? (acc === "granted" ? "granted" : "needed") : prev,
       );
       setMicrophone((prev) =>
         prev === "waiting" ? (mic ? "granted" : "needed") : prev,

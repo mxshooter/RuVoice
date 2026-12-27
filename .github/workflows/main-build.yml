@@ -48,5 +48,7 @@ jobs:
       target: ${{ matrix.target }}
       build-args: ${{ matrix.args }}
       upload-artifacts: true
-      sign-binaries: true
+      # The fork has no Apple/Windows/Azure signing certificates or update
+      # signing key; unsigned main builds still test every platform.
+      sign-binaries: false
     secrets: inherit
