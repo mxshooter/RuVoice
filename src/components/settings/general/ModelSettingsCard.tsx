@@ -3,6 +3,7 @@ import { useTranslation } from "react-i18next";
 import { SettingsGroup } from "../../ui/SettingsGroup";
 import { LanguageSelector } from "../LanguageSelector";
 import { TranslateToEnglish } from "../TranslateToEnglish";
+import { GigaamHeadSelector } from "./GigaamHeadSelector";
 import { useModelStore } from "../../../stores/modelStore";
 import type { ModelInfo } from "@/bindings";
 
@@ -15,7 +16,11 @@ export const ModelSettingsCard: React.FC = () => {
   const showLanguageSelector =
     currentModelInfo?.supports_language_selection ?? false;
   const supportsTranslation = currentModelInfo?.supports_translation ?? false;
-  const hasAnySettings = showLanguageSelector || supportsTranslation;
+  const isGigaam =
+    currentModelInfo?.id === "gigaam-v4" ||
+    currentModelInfo?.id === "gigaam-multilingual-v2";
+  const hasAnySettings =
+    showLanguageSelector || supportsTranslation || isGigaam;
 
   // Don't render anything if no model is selected or no settings available
   if (!currentModel || !currentModelInfo || !hasAnySettings) {
@@ -35,6 +40,9 @@ export const ModelSettingsCard: React.FC = () => {
           modelId={currentModelInfo.id}
           supportedLanguages={currentModelInfo.supported_languages}
         />
+      )}
+      {isGigaam && (
+        <GigaamHeadSelector descriptionMode="tooltip" grouped={true} />
       )}
       {supportsTranslation && (
         <TranslateToEnglish descriptionMode="tooltip" grouped={true} />

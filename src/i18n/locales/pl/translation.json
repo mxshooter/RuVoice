@@ -328,7 +328,15 @@
   },
   "settings": {
     "modelSettings": {
-      "title": "Ustawienia {{model}}"
+      "title": "Ustawienia {{model}}",
+      "gigaamHead": {
+        "title": "GigaAM output",
+        "description": "How GigaAM formats its text. Raw keeps Latin words and terms as spoken, without punctuation or casing.",
+        "options": {
+          "e2e": "Full text (punctuation and casing)",
+          "raw": "Raw (no punctuation, keeps Latin terms)"
+        }
+      }
     },
     "general": {
       "title": "Ogólne",

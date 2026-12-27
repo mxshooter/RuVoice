@@ -349,6 +349,16 @@ pub enum VadBackend {
     Earshot,
 }
 
+/// Which GigaAM output head batch transcription uses. `E2e` adds punctuation
+/// and casing; `Raw` keeps Latin words and terms as spoken.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum GigaamHead {
+    #[default]
+    E2e,
+    Raw,
+}
+
 /// When Handy's spoken-language detector picks the language for Auto.
 #[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Type, Default)]
 #[serde(rename_all = "snake_case")]
@@ -455,6 +465,10 @@ pub struct AppSettings {
     pub translate_to_english: bool,
     #[serde(default = "default_selected_language")]
     pub selected_language: String,
+    /// Which GigaAM head batch transcription uses (e2e keeps punctuation and
+    /// casing; raw preserves Latin words and terms).
+    #[serde(default)]
+    pub gigaam_head: GigaamHead,
     /// Every language the person dictates in (codes, e.g. ["en", "zh"]),
     /// picked during onboarding. Empty until then.
     #[serde(default)]
@@ -1031,6 +1045,7 @@ pub fn get_default_settings() -> AppSettings {
         selected_output_device: None,
         translate_to_english: false,
         selected_language: "auto".to_string(),
+        gigaam_head: GigaamHead::E2e,
         overlay_position: default_overlay_position(),
         debug_mode: false,
         log_level: default_log_level(),

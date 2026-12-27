@@ -19,7 +19,8 @@ use crate::managers::model::{
 use crate::notices::{self, Notice, NoticeCode, NoticeSource};
 use crate::overlay;
 use crate::settings::{
-    get_settings, AppSettings, ChineseScript, ModelUnloadTimeout, TranscribeAcceleratorSetting,
+    get_settings, AppSettings, ChineseScript, GigaamHead, ModelUnloadTimeout,
+    TranscribeAcceleratorSetting,
 };
 use anyhow::Result;
 use chunked::{ChunkSetup, ChunkedDecode};
@@ -956,7 +957,12 @@ impl TranscriptionManager {
 
         let model_id = self.get_current_model().unwrap_or_default();
 
-        if model_id == GIGAAM_MODEL_ID && self.gigaam.lock().unwrap().is_some() {
+        // Raw output has no streaming graphs; fall through to batch so the
+        // final text comes from the chosen head.
+        if model_id == GIGAAM_MODEL_ID
+            && self.gigaam.lock().unwrap().is_some()
+            && get_settings(&self.app_handle).gigaam_head == GigaamHead::E2e
+        {
             self.run_gigaam_stream_worker(rx, cancelled);
             return;
         }
@@ -1399,15 +1405,23 @@ impl TranscriptionManager {
                 .model
                 .transcribe_with_language(chunk, language.as_deref())
                 .map_err(|e| anyhow::anyhow!("GigaAM transcription failed: {e}"))?;
-            texts.push(transcription.e2e);
+            texts.push(match settings.gigaam_head {
+                GigaamHead::Raw => transcription.raw,
+                GigaamHead::E2e => transcription.e2e,
+            });
         }
         let text = chunking::join_transcripts(&texts);
         let elapsed_secs = started.elapsed().as_secs_f64();
+        let head = match settings.gigaam_head {
+            GigaamHead::Raw => "raw",
+            GigaamHead::E2e => "e2e",
+        };
         info!(
-            "GigaAM transcribed {:.2}s of audio in {:.3}s ({:.1}x real-time, head=e2e, language={}, chunks={})",
+            "GigaAM transcribed {:.2}s of audio in {:.3}s ({:.1}x real-time, head={}, language={}, chunks={})",
             audio_secs,
             elapsed_secs,
             audio_secs / elapsed_secs.max(f64::EPSILON),
+            head,
             language.as_deref().unwrap_or("auto"),
             chunks.len()
         );
