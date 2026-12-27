@@ -17,6 +17,8 @@ RuVoice — открытый форк [Handy](https://github.com/cjpais/Handy) (
 
 **GigaAM v4 (RU/EN)** (с живым предпросмотром, 160 мс) и **GigaAM Multilingual v2** (21 язык) скачиваются прямо в приложении — на шаге выбора модели в онбординге или в Настройках → Модели, в разделе **GigaAM**. Обе работают через встроенный ONNX Runtime (`crates/gigaam-core`), без Python.
 
+У **GigaAM Multilingual v2** язык можно выбрать вручную в настройках модели (по умолчанию Auto); **GigaAM v4** сам определяет русский и английский.
+
 Для разработки бандлы можно экспортировать и установить вручную (см. [scripts/gigaam/README.md](scripts/gigaam/README.md)):
 
 ```bash

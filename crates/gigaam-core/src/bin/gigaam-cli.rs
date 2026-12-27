@@ -24,6 +24,7 @@ OPTIONS:
     --model-dir <DIR>     Directory with v4_rnnt_encoder.onnx, v4_rnnt_advance.onnx and tokenizers
     --audio <WAV>         16 kHz WAV file; repeat the flag to run several files with one model load
     --threads <N>         ONNX Runtime intra-op threads (default: 8)
+    --language <CODE>     Language for Multilingual v2 (e.g. en, kk; default: auto)
     --runs <N>            Timed runs per file (default: 3; one warmup before the first file)
     --dump-features <F>   Write raw f32 little-endian log-mel features (64 x frames) to this file
                           (single audio only)
@@ -44,6 +45,7 @@ struct Args {
     streaming: bool,
     chunk_ms: u32,
     print_partials: bool,
+    language: Option<String>,
 }
 
 fn parse_args() -> Result<Args> {
@@ -56,6 +58,7 @@ fn parse_args() -> Result<Args> {
     let mut streaming = false;
     let mut chunk_ms = 160u32;
     let mut print_partials = false;
+    let mut language = None;
 
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -73,6 +76,7 @@ fn parse_args() -> Result<Args> {
             "--streaming" => streaming = true,
             "--chunk-ms" => chunk_ms = next_value(&mut args, &arg)?.parse()?,
             "--print-partials" => print_partials = true,
+            "--language" => language = Some(next_value(&mut args, &arg)?),
             other => bail!("unknown argument: {other}\n\n{USAGE}"),
         }
     }
@@ -94,6 +98,7 @@ fn parse_args() -> Result<Args> {
         streaming,
         chunk_ms: chunk_ms.max(1),
         print_partials,
+        language,
     })
 }
 
@@ -183,14 +188,16 @@ fn main() -> Result<()> {
     for (index, (path, audio)) in audios.iter().enumerate() {
         let duration_s = audio.len() as f64 / 16_000.0;
         if !warmed {
-            model.transcribe(audio).context("warmup transcription")?;
+            model
+                .transcribe_with_language(audio, args.language.as_deref())
+                .context("warmup transcription")?;
             warmed = true;
         }
         let mut timings = Vec::with_capacity(args.runs);
         let mut last = None;
         for _ in 0..args.runs {
             let started = Instant::now();
-            let transcription = model.transcribe(audio)?;
+            let transcription = model.transcribe_with_language(audio, args.language.as_deref())?;
             timings.push(started.elapsed().as_secs_f64());
             last = Some(transcription);
         }

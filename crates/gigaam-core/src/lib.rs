@@ -31,6 +31,33 @@ pub const NUM_HEADS: usize = 2;
 /// `joint.enc.out_features` from the v4_rnnt config.
 const JOINT_DIM: usize = 320;
 
+/// Language codes in the order GigaAM Multilingual v2 was trained on. Its
+/// encoder `language_vector` is one-hot: slot 0 is "auto", slot `i + 1` is
+/// `MULTILINGUAL_V2_LANGUAGES[i]`.
+pub const MULTILINGUAL_V2_LANGUAGES: &[&str] = &[
+    "ru", "en", "kk", "ky", "uz", "be", "fr", "es", "ba", "ka", "hy", "ro", "tk", "az", "tg", "de",
+    "it", "nl", "pl", "pt", "tt",
+];
+
+/// The `language_vector` slot for a language tag (`"en"`, `"en-US"`, `"kz"`),
+/// `Some(0)` for `"auto"`, or `None` when the language isn't in the model.
+pub fn multilingual_language_slot(language: &str) -> Option<usize> {
+    let base = language
+        .split(['-', '_'])
+        .next()
+        .unwrap_or(language)
+        .trim()
+        .to_ascii_lowercase();
+    if base == "auto" {
+        return Some(0);
+    }
+    let code = if base == "kz" { "kk" } else { base.as_str() };
+    MULTILINGUAL_V2_LANGUAGES
+        .iter()
+        .position(|&lang| lang == code)
+        .map(|index| index + 1)
+}
+
 /// Result for both heads. `e2e` has punctuation and casing, `raw` is plain.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Transcription {
@@ -167,8 +194,20 @@ impl GigaAm {
         })
     }
 
-    /// Transcribe 16 kHz mono PCM in `[-1, 1]`; returns both heads.
+    /// Transcribe 16 kHz mono PCM in `[-1, 1]` with the model's own language
+    /// detection; returns both heads.
     pub fn transcribe(&mut self, audio_16k: &[f32]) -> Result<Transcription> {
+        self.transcribe_with_language(audio_16k, None)
+    }
+
+    /// Transcribe 16 kHz mono PCM in `[-1, 1]`, optionally pinning a language
+    /// on models with a `language_vector` input (GigaAM Multilingual v2).
+    /// `None` or `"auto"` lets the model choose; other models ignore it.
+    pub fn transcribe_with_language(
+        &mut self,
+        audio_16k: &[f32],
+        language: Option<&str>,
+    ) -> Result<Transcription> {
         let features = MelFeatures::compute(audio_16k)?;
         let frames = features.frames as i64;
 
@@ -182,12 +221,16 @@ impl GigaAm {
             let len_ref = TensorRef::from_array_view((vec![1i64], length.as_slice()))?;
             let outputs = if let Some(slots) = self.language_slots {
                 // Slot 0 is "auto": the multilingual model picks the language.
-                let mut language = vec![0.0f32; slots];
+                let slot = language
+                    .and_then(multilingual_language_slot)
+                    .filter(|&slot| slot < slots)
+                    .unwrap_or(0);
+                let mut vector = vec![0.0f32; slots];
                 if slots > 0 {
-                    language[0] = 1.0;
+                    vector[slot] = 1.0;
                 }
                 let language_ref =
-                    TensorRef::from_array_view((vec![1i64, slots as i64], language.as_slice()))?;
+                    TensorRef::from_array_view((vec![1i64, slots as i64], vector.as_slice()))?;
                 self.encoder.run(inputs![
                     "audio_signal" => audio_ref,
                     "length" => len_ref,
@@ -258,5 +301,21 @@ impl GigaAm {
         let e2e = iter.next().unwrap_or_default();
         let raw = iter.next().unwrap_or_default();
         Ok(Transcription { e2e, raw })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn multilingual_slots_follow_the_model_order() {
+        assert_eq!(MULTILINGUAL_V2_LANGUAGES.len(), 21);
+        assert_eq!(multilingual_language_slot("auto"), Some(0));
+        assert_eq!(multilingual_language_slot("ru"), Some(1));
+        assert_eq!(multilingual_language_slot("en-US"), Some(2));
+        assert_eq!(multilingual_language_slot("kz"), Some(3));
+        assert_eq!(multilingual_language_slot("de"), Some(16));
+        assert_eq!(multilingual_language_slot("unknown"), None);
     }
 }

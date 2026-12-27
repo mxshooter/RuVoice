@@ -96,10 +96,6 @@ const GIGAAM_MULTILINGUAL_REQUIRED_FILES: &[&str] = &[
     "multilingual_v2_rnnt_raw_tokenizer.model",
     "manifest.json",
 ];
-const GIGAAM_MULTILINGUAL_LANGUAGES: &[&str] = &[
-    "ru", "en", "kk", "ky", "uz", "be", "fr", "es", "ba", "ka", "hy", "ro", "tk", "az", "tg", "de",
-    "it", "nl", "pl", "pt", "tt",
-];
 const GIGAAM_REQUIRED_FILES: &[&str] = &[
     "v4_rnnt_encoder.onnx",
     "v4_rnnt_advance.onnx",
@@ -1602,11 +1598,11 @@ impl ModelManager {
                 speed_score: 0.80,
                 supports_translation: false,
                 is_recommended: false,
-                supported_languages: GIGAAM_MULTILINGUAL_LANGUAGES
+                supported_languages: gigaam_core::MULTILINGUAL_V2_LANGUAGES
                     .iter()
                     .map(|lang| lang.to_string())
                     .collect(),
-                supports_language_selection: false,
+                supports_language_selection: true,
                 is_custom: false,
                 supports_streaming: false,
                 supports_language_detection: true,

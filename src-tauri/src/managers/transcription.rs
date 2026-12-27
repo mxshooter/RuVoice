@@ -1107,7 +1107,7 @@ impl TranscriptionManager {
                                     emit_stream_text(&self.app_handle, &update.text, "");
                                 }
                                 Some(RunOutcome {
-                                    setup: gigaam_run_setup(),
+                                    setup: gigaam_v4_setup(),
                                     text: update.text,
                                     model_detected_language: None,
                                 })
@@ -1326,21 +1326,61 @@ impl TranscriptionManager {
             return Ok(None);
         }
 
+        let settings = get_settings(&self.app_handle);
+        let model_info = self.model_manager.get_model_info(&model_id);
+        let is_multilingual = model_id == GIGAAM_MULTILINGUAL_MODEL_ID;
+        let languages: Vec<String> = if is_multilingual {
+            model_info
+                .as_ref()
+                .map(|m| m.supported_languages.clone())
+                .filter(|langs| !langs.is_empty())
+                .unwrap_or_else(|| {
+                    gigaam_core::MULTILINGUAL_V2_LANGUAGES
+                        .iter()
+                        .map(|lang| lang.to_string())
+                        .collect()
+                })
+        } else {
+            vec!["ru".to_string(), "en".to_string()]
+        };
+
         let audio_secs = audio.len() as f64 / 16_000.0;
         if chunking::is_silent(audio) {
             info!("GigaAM skipped {:.2}s of silent audio", audio_secs);
             return Ok(Some(RunOutcome {
-                setup: gigaam_run_setup(),
+                setup: gigaam_run_setup(
+                    LanguageDecision {
+                        language: None,
+                        source: LanguageSource::Model,
+                    },
+                    languages,
+                ),
                 text: String::new(),
                 model_detected_language: None,
             }));
         }
 
+        // GigaAM Multilingual v2 conditions its encoder on a language slot:
+        // honor the picker (or Handy's detector in Always mode). v4 always
+        // detects RU/EN itself.
+        let (language, setup) = if is_multilingual {
+            let plan = crate::language_detection::plan_for(&settings, model_info.as_ref(), false);
+            let decision = self.resolve_language(&settings, &plan, audio);
+            info!(
+                "GigaAM language: {} ({:?})",
+                decision.intent(),
+                decision.source
+            );
+            let language = decision.language.clone();
+            (language, gigaam_run_setup(decision, languages))
+        } else {
+            (None, gigaam_v4_setup())
+        };
+
         let started = Instant::now();
         // Cut long recordings at pauses so each run stays inside GigaAM's
         // context window. The VAD is only loaded when the clip is long enough
         // to need cutting.
-        let settings = get_settings(&self.app_handle);
         let app_handle = self.app_handle.clone();
         let backend = settings.vad_backend;
         let mut chunker =
@@ -1357,22 +1397,23 @@ impl TranscriptionManager {
             }
             let transcription = loaded
                 .model
-                .transcribe(chunk)
+                .transcribe_with_language(chunk, language.as_deref())
                 .map_err(|e| anyhow::anyhow!("GigaAM transcription failed: {e}"))?;
             texts.push(transcription.e2e);
         }
         let text = chunking::join_transcripts(&texts);
         let elapsed_secs = started.elapsed().as_secs_f64();
         info!(
-            "GigaAM transcribed {:.2}s of audio in {:.3}s ({:.1}x real-time, head=e2e, chunks={})",
+            "GigaAM transcribed {:.2}s of audio in {:.3}s ({:.1}x real-time, head=e2e, language={}, chunks={})",
             audio_secs,
             elapsed_secs,
             audio_secs / elapsed_secs.max(f64::EPSILON),
+            language.as_deref().unwrap_or("auto"),
             chunks.len()
         );
 
         Ok(Some(RunOutcome {
-            setup: gigaam_run_setup(),
+            setup,
             text,
             model_detected_language: None,
         }))
@@ -1422,6 +1463,33 @@ impl TranscriptionManager {
         )
     }
 
+    /// Resolves `plan` with the transcription's `audio` into the language
+    /// decision every run of it uses. Detection runs only for a detect plan.
+    fn resolve_language(
+        &self,
+        settings: &AppSettings,
+        plan: &Plan,
+        audio: &[f32],
+    ) -> LanguageDecision {
+        // No VAD pass when the detector isn't there to use the speech.
+        let speech = if !plan.detects() {
+            Some(Vec::new())
+        } else if self.model_manager.language_detector_path().is_some() {
+            Some(self.detection_speech(settings, audio))
+        } else {
+            None
+        };
+        plan.decide(speech.as_deref(), |speech, allowed| {
+            let path = self
+                .model_manager
+                .language_detector_path()
+                .ok_or(IdentifyError::Missing)?;
+            self.language_detector
+                .identify(&path, speech, allowed)
+                .map_err(IdentifyError::Failed)
+        })
+    }
+
     /// Resolves `plan` with the transcription's `audio` into the run setup
     /// every run of it uses. Detection runs only for a detect plan.
     fn setup_for(
@@ -1431,23 +1499,7 @@ impl TranscriptionManager {
         plan: &Plan,
         audio: &[f32],
     ) -> RunSetup {
-        // No VAD pass when the detector isn't there to use the speech.
-        let speech = if !plan.detects() {
-            Some(Vec::new())
-        } else if self.model_manager.language_detector_path().is_some() {
-            Some(self.detection_speech(settings, audio))
-        } else {
-            None
-        };
-        let language = plan.decide(speech.as_deref(), |speech, allowed| {
-            let path = self
-                .model_manager
-                .language_detector_path()
-                .ok_or(IdentifyError::Missing)?;
-            self.language_detector
-                .identify(&path, speech, allowed)
-                .map_err(IdentifyError::Failed)
-        });
+        let language = self.resolve_language(settings, plan, audio);
         info!(
             "Transcription language: {} ({:?})",
             language.intent(),
@@ -1635,19 +1687,27 @@ impl RunSetup {
     }
 }
 
-/// Run setup for GigaAM: it detects RU/EN itself (no forced language hint, no
-/// translation support), so post-processing sees a model-detected language.
-fn gigaam_run_setup() -> RunSetup {
+/// Run setup for GigaAM: v4 detects RU/EN itself; Multilingual v2 takes the
+/// language chosen above (or its own detection when `language` is `None`).
+fn gigaam_run_setup(language: LanguageDecision, languages: Vec<String>) -> RunSetup {
     RunSetup {
         run_options: RunOptions::default(),
-        language: LanguageDecision {
-            language: None,
-            source: LanguageSource::Model,
-        },
-        languages: vec!["ru".to_string(), "en".to_string()],
+        language,
+        languages,
         applied_language_hint: None,
         output_was_translated: false,
     }
+}
+
+/// v4 always detects RU/EN itself (no forced language hint, no translation).
+fn gigaam_v4_setup() -> RunSetup {
+    gigaam_run_setup(
+        LanguageDecision {
+            language: None,
+            source: LanguageSource::Model,
+        },
+        vec!["ru".to_string(), "en".to_string()],
+    )
 }
 
 /// The loaded model's live capabilities (cheap GGUF-metadata reads) are the
