@@ -8,6 +8,12 @@
 //! `kAXTrustedCheckTargetAllApplications` (or a list of target bundle ids).
 //! Passing only `kAXTrustedCheckOptionPrompt` (as upstream 0.0.1 does) shows no
 //! dialog at all, so the app never appears in the list.
+//!
+//! The two new constants only exist in the macOS 27.3 SDK, so linking them
+//! statically would make the binary fail to link on older SDKs (including
+//! macos-26 CI runners). They are therefore resolved at runtime via `dlsym`;
+//! when they are unavailable we fall back to the upstream prompt-only dict —
+//! the prompt shows the old single switch, which is all older macOS knows.
 #![allow(non_snake_case)]
 
 /// Raw C-bindings for Apple's accessibility API.
@@ -18,14 +24,46 @@ pub mod raw {
 
     extern "C" {
         pub static kAXTrustedCheckOptionPrompt: CFStringRef;
-        /// macOS 27.3+: target application(s) the process asks to control.
-        pub static kAXTrustedCheckOptionTargetBundleIdentifier: CFStringRef;
-        /// macOS 27.3+: value for `kAXTrustedCheckOptionTargetBundleIdentifier`
-        /// meaning "all applications".
-        pub static kAXTrustedCheckTargetAllApplications: CFStringRef;
-
         pub fn AXIsProcessTrusted() -> Boolean;
         pub fn AXIsProcessTrustedWithOptions(theDict: CFDictionaryRef) -> Boolean;
+    }
+}
+
+use core_foundation::string::CFStringRef;
+
+/// Resolve the two macOS 27.3+ designation constants at runtime.
+///
+/// Returns `(kAXTrustedCheckOptionTargetBundleIdentifier,
+/// kAXTrustedCheckTargetAllApplications)`, or `None` when they are absent
+/// (old SDK/runtime).
+fn new_designation_constants() -> Option<(CFStringRef, CFStringRef)> {
+    unsafe {
+        let framework = std::ffi::CString::new(
+            "/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices",
+        )
+        .unwrap();
+        let handle = libc::dlopen(framework.as_ptr(), libc::RTLD_LAZY);
+        if handle.is_null() {
+            return None;
+        }
+        let p_option = libc::dlsym(
+            handle,
+            b"kAXTrustedCheckOptionTargetBundleIdentifier\0".as_ptr() as *const libc::c_char,
+        );
+        let p_all = libc::dlsym(
+            handle,
+            b"kAXTrustedCheckTargetAllApplications\0".as_ptr() as *const libc::c_char,
+        );
+        if p_option.is_null() || p_all.is_null() {
+            return None;
+        }
+        // Extern statics: the symbol points at storage holding the CFStringRef.
+        let option = *(p_option as *const CFStringRef);
+        let all = *(p_all as *const CFStringRef);
+        if option.is_null() || all.is_null() {
+            return None;
+        }
+        Some((option, all))
     }
 }
 
@@ -37,8 +75,7 @@ pub mod accessibility {
     use core_foundation::string::CFString;
 
     use crate::raw::{
-        kAXTrustedCheckOptionPrompt, kAXTrustedCheckOptionTargetBundleIdentifier,
-        kAXTrustedCheckTargetAllApplications, AXIsProcessTrusted, AXIsProcessTrustedWithOptions,
+        kAXTrustedCheckOptionPrompt, AXIsProcessTrusted, AXIsProcessTrustedWithOptions,
     };
 
     /// Checks whether this application is a trusted accessibility client.
@@ -49,21 +86,29 @@ pub mod accessibility {
     /// Shows the system prompt asking to allow accessibility control, then
     /// returns the (asynchronous) current trust state.
     ///
-    /// Asks for the "all applications" accessibility designation — a dictation
-    /// app needs the global hotkey and text pasting in any app.
+    /// Asks for the "all applications" accessibility designation on macOS 27.3+ —
+    /// a dictation app needs the global hotkey and text pasting in any app.
+    /// On older macOS (or when the new symbols cannot be resolved) it falls back
+    /// to the prompt-only dict, which shows the single access switch.
     pub fn application_is_trusted_with_prompt() -> bool {
         unsafe {
             let option_prompt = CFString::wrap_under_get_rule(kAXTrustedCheckOptionPrompt);
-            let option_targets =
-                CFString::wrap_under_get_rule(kAXTrustedCheckOptionTargetBundleIdentifier);
-            let all_applications =
-                CFString::wrap_under_get_rule(kAXTrustedCheckTargetAllApplications);
             let prompt = CFBoolean::true_value();
 
-            let dict = CFDictionary::from_CFType_pairs(&[
-                (option_prompt.as_CFType(), prompt.as_CFType()),
-                (option_targets.as_CFType(), all_applications.as_CFType()),
-            ]);
+            let dict = match crate::new_designation_constants() {
+                Some((option_targets, all_applications)) => {
+                    let targets = CFString::wrap_under_get_rule(option_targets);
+                    let all = CFString::wrap_under_get_rule(all_applications);
+                    CFDictionary::from_CFType_pairs(&[
+                        (option_prompt.as_CFType(), prompt.as_CFType()),
+                        (targets.as_CFType(), all.as_CFType()),
+                    ])
+                }
+                None => CFDictionary::from_CFType_pairs(&[(
+                    option_prompt.as_CFType(),
+                    prompt.as_CFType(),
+                )]),
+            };
             AXIsProcessTrustedWithOptions(dict.as_concrete_TypeRef()) != 0
         }
     }
@@ -72,17 +117,22 @@ pub mod accessibility {
     /// ("Control Your Entire Mac and All Apps" in System & App Protection
     /// Override). A grant limited to chosen apps still passes
     /// `AXIsProcessTrusted`, so use this check to tell them apart.
+    ///
+    /// Falls back to `application_is_trusted()` when the macOS 27.3 symbols
+    /// cannot be resolved — on older macOS a trusted grant is effectively
+    /// all-applications anyway.
     pub fn application_is_trusted_for_all_applications() -> bool {
-        unsafe {
-            let option_targets =
-                CFString::wrap_under_get_rule(kAXTrustedCheckOptionTargetBundleIdentifier);
-            let all_applications =
-                CFString::wrap_under_get_rule(kAXTrustedCheckTargetAllApplications);
-            let dict = CFDictionary::from_CFType_pairs(&[(
-                option_targets.as_CFType(),
-                all_applications.as_CFType(),
-            )]);
-            AXIsProcessTrustedWithOptions(dict.as_concrete_TypeRef()) != 0
+        match crate::new_designation_constants() {
+            Some((option_targets, all_applications)) => unsafe {
+                let targets = CFString::wrap_under_get_rule(option_targets);
+                let all = CFString::wrap_under_get_rule(all_applications);
+                let dict = CFDictionary::from_CFType_pairs(&[(
+                    targets.as_CFType(),
+                    all.as_CFType(),
+                )]);
+                AXIsProcessTrustedWithOptions(dict.as_concrete_TypeRef()) != 0
+            },
+            None => application_is_trusted(),
         }
     }
 }
